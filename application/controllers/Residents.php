@@ -133,6 +133,116 @@ class Residents extends MY_Controller
     }
 
     /**
+     * CSV download of the resident profile + household details of every malnourished
+     * resident in view. "Malnourished" is any non-Normal nutritional status recorded on
+     * the Household Information section -- OPT Plus weight/height-for-age and
+     * weight-for-height, the school weighing, or the life-stage BMI class -- so both
+     * under- and over-nutrition are included; the Malnutrition Findings column spells
+     * out which measurement flagged each resident.
+     *
+     * Takes the same area filters as the list (region/province/municipality/barangay),
+     * and is held to the same role scope, so the file can only ever contain rows the
+     * user can already see on screen.
+     */
+    public function export_malnourished()
+    {
+        $rows = $this->resident_household_model->get_malnourished_roster([
+            'restricted_barangay_id' => $this->restricted_barangay_id,
+            'restricted_municipality_id' => $this->restricted_municipality_id,
+            'region_id' => $this->input->get('region_id'),
+            'province_id' => $this->input->get('province_id'),
+            'municipality_id' => $this->input->get('municipality_id'),
+            'barangay_id' => $this->input->get('barangay_id'),
+        ]);
+
+        $columns = $this->malnourished_export_columns();
+
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="malnourished_residents_' . date('Ymd_His') . '.csv"');
+
+        $out = fopen('php://output', 'w');
+        // UTF-8 BOM: without it Excel mangles the enye in Filipino names.
+        fwrite($out, "\xEF\xBB\xBF");
+        // Explicit delimiter/quote/escape: PHP 8.4+ deprecates relying on the $escape
+        // default, and an empty escape is the RFC 4180 behaviour it is moving to.
+        fputcsv($out, array_keys($columns), ',', '"', '');
+
+        foreach ($rows as $row) {
+            $line = [];
+            foreach ($columns as $resolve) {
+                $line[] = $resolve($row);
+            }
+            fputcsv($out, $line, ',', '"', '');
+        }
+
+        fclose($out);
+        exit;
+    }
+
+    /**
+     * The malnourished export's columns, in order: CSV header => value for one roster row.
+     * @return array label => callable
+     */
+    private function malnourished_export_columns()
+    {
+        $text = function ($value) {
+            return ($value === null || $value === '') ? '' : (string) $value;
+        };
+        $yes_no = function ($value) {
+            return $value ? 'Yes' : 'No';
+        };
+
+        $columns = [
+            'Region' => function ($r) use ($text) { return $text($r->region_name); },
+            'Province' => function ($r) use ($text) { return $text($r->province_name); },
+            'Municipality' => function ($r) use ($text) { return $text($r->municipality_name); },
+            'Barangay' => function ($r) use ($text) { return $text($r->barangay_name); },
+            'Purok / Sitio' => function ($r) use ($text) { return $text($r->purok_sitio); },
+            'Household No.' => function ($r) use ($text) { return $text($r->household_no); },
+            'Relationship to Head' => function ($r) use ($text) { return $text($r->relationship_to_head); },
+            'Ord. Position' => function ($r) use ($text) { return $text($r->ordinal_position); },
+            'Family Profile Surveyed' => function ($r) use ($yes_no) { return $yes_no($r->is_surveyed); },
+            'Resident ID Number' => function ($r) use ($text) { return $text($r->resident_no); },
+            'Last Name' => function ($r) use ($text) { return $text($r->last_name); },
+            'First Name' => function ($r) use ($text) { return $text($r->first_name); },
+            'Middle Name' => function ($r) use ($text) { return $text($r->middle_name); },
+            'Suffix' => function ($r) use ($text) { return $text($r->suffix); },
+            'Sex' => function ($r) use ($text) { return $text($r->sex); },
+            'Birthdate' => function ($r) use ($text) { return $text($r->birthdate); },
+            'Age' => function ($r) { return (int) $r->age; },
+            'Civil Status' => function ($r) use ($text) { return $text($r->civil_status); },
+            'Religion' => function ($r) use ($text) { return $text($r->religion); },
+            'Address' => function ($r) use ($text) { return $text($r->address_line); },
+            'Contact Number' => function ($r) use ($text) { return $text($r->contact_number); },
+            'Occupation' => function ($r) use ($text) { return $text($r->occupation); },
+            'Educational Attainment' => function ($r) use ($text) { return $text($r->educational_attainment); },
+            'PWD' => function ($r) use ($yes_no) { return $yes_no($r->is_pwd); },
+            '4Ps ID Number' => function ($r) use ($text) { return $text($r->is_4ps_beneficiary); },
+            'Malnutrition Findings' => function ($r) { return Resident_household_model::malnutrition_findings($r); },
+        ];
+
+        // One column per nutritional status, labelled as the model names it.
+        foreach (Resident_household_model::NUTRITIONAL_STATUS_COLUMNS as $column => $label) {
+            $columns[$label] = function ($r) use ($column, $text) { return $text($r->{$column}); };
+        }
+
+        return array_merge($columns, [
+            'Measured during OPT Plus' => function ($r) use ($yes_no) { return $yes_no($r->opt_plus_measured); },
+            'School Level' => function ($r) use ($text) { return $text($r->school_level); },
+            'School Type' => function ($r) use ($text) { return $text($r->school_type); },
+            'Weighed at Start of School Year' => function ($r) use ($yes_no) { return $yes_no($r->school_weighed); },
+            'Pregnant' => function ($r) use ($yes_no) { return $yes_no($r->is_pregnant); },
+            'Lactating' => function ($r) use ($yes_no) { return $yes_no($r->is_lactating); },
+            'Hypertension' => function ($r) use ($yes_no) { return $yes_no($r->has_hypertension); },
+            'Diabetes' => function ($r) use ($yes_no) { return $yes_no($r->has_diabetes); },
+            'Asthma' => function ($r) use ($yes_no) { return $yes_no($r->has_asthma); },
+            'Other Illness' => function ($r) use ($text) { return $text($r->other_illness); },
+            'Latitude' => function ($r) use ($text) { return $text($r->latitude); },
+            'Longitude' => function ($r) use ($text) { return $text($r->longitude); },
+        ]);
+    }
+
+    /**
      * AJAX name lookup used by the household member form so an encoder can
      * link an already-profiled resident instead of re-typing a duplicate
      * individual. Scoped to the encoder's/admin's allowed barangay(s).

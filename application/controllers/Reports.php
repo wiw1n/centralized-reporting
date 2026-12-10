@@ -88,12 +88,14 @@ class Reports extends MY_Controller
         header('Content-Disposition: attachment; filename="report_' . date('Ymd_His') . '.csv"');
 
         $out = fopen('php://output', 'w');
+        // Explicit delimiter/quote/escape: PHP 8.4+ deprecates relying on the $escape
+        // default, and an empty escape is the RFC 4180 behaviour it is moving to.
         fputcsv($out, array_map(function ($field) {
             return $field['label'];
-        }, $columns));
+        }, $columns), ',', '"', '');
 
         $this->report_model->stream_rows($columns, $filters, $scope, function ($row) use ($out) {
-            fputcsv($out, $row);
+            fputcsv($out, $row, ',', '"', '');
         });
 
         fclose($out);

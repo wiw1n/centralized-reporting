@@ -30,6 +30,28 @@
         $('#filter_region_id, #filter_province_id, #filter_municipality_id, #filter_barangay_id').on('change', function () {
             table.ajax.reload();
         });
+
+        // Keep the malnourished download pointed at whatever the list is filtered to,
+        // so the CSV matches the rows on screen.
+        var $exportMalnourished = $('#export_malnourished');
+        if ($exportMalnourished.length) {
+            var exportBase = $exportMalnourished.attr('href');
+
+            function syncExportUrl() {
+                var params = {};
+                ['region_id', 'province_id', 'municipality_id', 'barangay_id'].forEach(function (name) {
+                    var value = $('#filter_' + name).val();
+                    if (value) {
+                        params[name] = value;
+                    }
+                });
+                var query = $.param(params);
+                $exportMalnourished.attr('href', query ? exportBase + '?' + query : exportBase);
+            }
+
+            $('#filter_region_id, #filter_province_id, #filter_municipality_id, #filter_barangay_id').on('change', syncExportUrl);
+            syncExportUrl();
+        }
     });
 
     // Resident form (form.php)

@@ -21,7 +21,9 @@
     $full_name = $current_user->full_name ?? '';
     $initials = '';
     foreach (array_slice(preg_split('/\s+/', trim($full_name)), 0, 2) as $part) {
-        $initials .= mb_strtoupper(mb_substr($part, 0, 1));
+        // strtoupper() not mb_strtoupper(): CodeIgniter polyfills mb_substr() when
+        // ext/mbstring is missing, but it does not polyfill mb_strtoupper().
+        $initials .= strtoupper(mb_substr($part, 0, 1));
     }
 ?>
 <nav class="navbar app-navbar px-3">

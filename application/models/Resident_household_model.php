@@ -27,6 +27,158 @@ class Resident_household_model extends CI_Model
     const ENV_HOUSE_TYPE_OPTIONS = ['Light Materials', 'Concrete', 'Semi Concrete'];
     const ENV_LOT_OCCUPANCY_OPTIONS = ['Owner', 'Rented', 'Sharer', 'Illegal Settler'];
 
+    /**
+     * Every nutritional-status column on this table, with the label used in reports.
+     * Ordered the way the resident form presents them: OPT Plus (preschool),
+     * the start-of-school-year weighing, then the BMI class per life stage.
+     */
+    const NUTRITIONAL_STATUS_COLUMNS = [
+        'nutritional_status_weight_age' => 'Weight-for-Age (OPT Plus)',
+        'nutritional_status_height_age' => 'Height-for-Age (OPT Plus)',
+        'nutritional_status_weight_height' => 'Weight-for-Height (OPT Plus)',
+        'school_nutritional_status' => 'School Weighing Status',
+        'adolescent_nutritional_status' => 'Adolescent Nutritional Status',
+        'adult_nutritional_status' => 'Adult (20-59) Nutritional Status',
+        'senior_nutritional_status' => 'Senior Citizen Nutritional Status',
+        'wra_nutritional_status' => 'WRA (15-49) Nutritional Status',
+    ];
+
+    /** Statuses that are not malnutrition; every other value of a nutritional-status column is. */
+    const NORMAL_NUTRITIONAL_STATUSES = ['Normal', 'Tall'];
+
+    /**
+     * Maps each nutritional-status column to the values of that column that count as
+     * malnourished -- its own option list minus Normal/Tall, so both under- and
+     * over-nutrition (underweight, stunted, wasted, overweight, obese) qualify.
+     * Derived from the option constants, so a new enum value is picked up here too.
+     *
+     * @return array column => string[]
+     */
+    public static function malnourished_statuses()
+    {
+        $options = [
+            'nutritional_status_weight_age' => self::NUTRITIONAL_STATUS_WEIGHT_AGE_OPTIONS,
+            'nutritional_status_height_age' => self::NUTRITIONAL_STATUS_HEIGHT_AGE_OPTIONS,
+            'nutritional_status_weight_height' => self::NUTRITIONAL_STATUS_WEIGHT_HEIGHT_OPTIONS,
+            'school_nutritional_status' => self::SCHOOL_NUTRITIONAL_STATUS_OPTIONS,
+            'adolescent_nutritional_status' => self::LIFESTAGE_NUTRITIONAL_STATUS_OPTIONS,
+            'adult_nutritional_status' => self::LIFESTAGE_NUTRITIONAL_STATUS_OPTIONS,
+            'senior_nutritional_status' => self::LIFESTAGE_NUTRITIONAL_STATUS_OPTIONS,
+            'wra_nutritional_status' => self::LIFESTAGE_NUTRITIONAL_STATUS_OPTIONS,
+        ];
+
+        $malnourished = [];
+        foreach ($options as $column => $values) {
+            $malnourished[$column] = array_values(array_diff($values, self::NORMAL_NUTRITIONAL_STATUSES));
+        }
+
+        return $malnourished;
+    }
+
+    /** "Weight-for-Age (OPT Plus): Underweight; School Weighing Status: Wasted" for one roster row. */
+    public static function malnutrition_findings($row)
+    {
+        $findings = [];
+        foreach (self::malnourished_statuses() as $column => $values) {
+            $value = $row->{$column} ?? null;
+            if ($value !== null && $value !== '' && in_array($value, $values, true)) {
+                $findings[] = self::NUTRITIONAL_STATUS_COLUMNS[$column] . ': ' . $value;
+            }
+        }
+
+        return implode('; ', $findings);
+    }
+
+    /**
+     * Resident profile + household details for every non-archived resident whose
+     * household record carries at least one malnourished nutritional status, within
+     * the given area scope. Backs the Malnourished download on the residents list.
+     *
+     * $scope keys: restricted_barangay_id and restricted_municipality_id (the viewer's
+     * own limits), plus region_id / province_id / municipality_id / barangay_id (the
+     * filters picked on screen) -- resolved as in the residents datatable.
+     */
+    public function get_malnourished_roster(array $scope)
+    {
+        $this->db->select("
+                address_region.name AS region_name, address_province.name AS province_name,
+                address_municipality.name AS municipality_name, address_barangay.name AS barangay_name,
+                resident_household.household_no, resident_household.relationship_to_head, resident_household.ordinal_position,
+                resident_household.is_surveyed, resident_household.latitude, resident_household.longitude,
+                resident_household.opt_plus_measured, resident_household.school_level, resident_household.school_type, resident_household.school_weighed,
+                resident_household.nutritional_status_weight_age, resident_household.nutritional_status_height_age,
+                resident_household.nutritional_status_weight_height, resident_household.school_nutritional_status,
+                resident_household.adolescent_nutritional_status, resident_household.adult_nutritional_status,
+                resident_household.senior_nutritional_status, resident_household.wra_nutritional_status,
+                resident_household.is_pregnant, resident_household.is_lactating,
+                resident_household.has_hypertension, resident_household.has_diabetes, resident_household.has_asthma, resident_household.other_illness,
+                residents.resident_no, residents.last_name, residents.first_name, residents.middle_name, residents.suffix,
+                residents.sex, residents.birthdate,
+                TIMESTAMPDIFF(YEAR, residents.birthdate, CURDATE()) AS age,
+                resident_personal.civil_status, resident_personal.religion,
+                resident_contact.purok_sitio, resident_contact.address_line, resident_contact.contact_number,
+                resident_work_education.occupation, resident_work_education.educational_attainment,
+                resident_program_flags.is_pwd, resident_program_flags.is_4ps_beneficiary
+            ")
+            ->from($this->table)
+            ->join('residents', 'residents.id = resident_household.resident_id')
+            ->join('resident_personal', 'resident_personal.resident_id = residents.id', 'left')
+            ->join('resident_contact', 'resident_contact.resident_id = residents.id', 'left')
+            ->join('resident_work_education', 'resident_work_education.resident_id = residents.id', 'left')
+            ->join('resident_program_flags', 'resident_program_flags.resident_id = residents.id', 'left')
+            ->join('address_barangay', 'address_barangay.id = residents.barangay_id')
+            ->join('address_municipality', 'address_municipality.id = address_barangay.municipality_id')
+            ->join('address_province', 'address_province.id = address_municipality.province_id')
+            ->join('address_region', 'address_region.id = address_province.region_id')
+            ->where('residents.archive', 0);
+
+        $this->db->group_start();
+        foreach (self::malnourished_statuses() as $column => $values) {
+            $this->db->or_where_in($this->table . '.' . $column, $values);
+        }
+        $this->db->group_end();
+
+        $this->apply_area_scope($scope);
+
+        return $this->db
+            ->order_by('address_barangay.name', 'ASC')
+            ->order_by('resident_household.household_no', 'ASC')
+            ->order_by("FIELD(resident_household.relationship_to_head, 'Head') DESC", '', false)
+            ->order_by('residents.last_name', 'ASC')
+            ->order_by('residents.first_name', 'ASC')
+            ->get()->result();
+    }
+
+    /**
+     * Narrows the query in progress to the area the viewer may see, then to the
+     * narrowest filter they picked. Mirrors Residents::datatable(), so a download can
+     * never reach past what the list itself shows.
+     */
+    private function apply_area_scope(array $scope)
+    {
+        $restricted_barangay_id = $scope['restricted_barangay_id'] ?? null;
+        $restricted_municipality_id = $scope['restricted_municipality_id'] ?? null;
+        $barangay_id = $scope['barangay_id'] ?? null;
+
+        if ($restricted_barangay_id !== null) {
+            // 0 = encoder with no area assigned; matches no barangay, so the export comes out empty.
+            $this->db->where('residents.barangay_id', $restricted_barangay_id);
+        } elseif ($restricted_municipality_id !== null) {
+            $this->db->where('address_barangay.municipality_id', $restricted_municipality_id);
+            if ($barangay_id) {
+                $this->db->where('residents.barangay_id', $barangay_id);
+            }
+        } elseif ($barangay_id) {
+            $this->db->where('residents.barangay_id', $barangay_id);
+        } elseif (!empty($scope['municipality_id'])) {
+            $this->db->where('address_barangay.municipality_id', $scope['municipality_id']);
+        } elseif (!empty($scope['province_id'])) {
+            $this->db->where('address_municipality.province_id', $scope['province_id']);
+        } elseif (!empty($scope['region_id'])) {
+            $this->db->where('address_province.region_id', $scope['region_id']);
+        }
+    }
+
     public function get_by_resident($resident_id)
     {
         return $this->db->where('resident_id', $resident_id)->get($this->table)->row();

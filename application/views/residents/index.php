@@ -1,8 +1,15 @@
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h3 class="mb-0"><i class="bi bi-person-vcard-fill"></i> Residents</h3>
-    <a href="<?= base_url('residents/create') ?>" class="btn btn-primary">
-        <i class="bi bi-plus-lg"></i> Add Resident
-    </a>
+    <div class="d-flex gap-2">
+        <a href="<?= base_url('residents/export_malnourished') ?>" id="export_malnourished"
+           class="btn btn-outline-success"
+           title="Download the resident profile and household details of every malnourished resident currently in view (CSV)">
+            <i class="bi bi-download"></i> Download Malnourished
+        </a>
+        <a href="<?= base_url('residents/create') ?>" class="btn btn-primary">
+            <i class="bi bi-plus-lg"></i> Add Resident
+        </a>
+    </div>
 </div>
 
 <div class="card shadow-sm">
