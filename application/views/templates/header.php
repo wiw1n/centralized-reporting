@@ -10,7 +10,8 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
     <link href="https://cdn.datatables.net/1.13.11/css/dataTables.bootstrap5.min.css" rel="stylesheet">
     <?php if ((isset($active_menu) && in_array($active_menu, ['municipalities', 'barangays', 'residents'], true))
-        || (strtolower($this->router->fetch_class()) === 'health' && strtolower($this->router->fetch_method()) === 'household_report')): ?>
+        || (strtolower($this->router->fetch_class()) === 'health' && strtolower($this->router->fetch_method()) === 'household_report')
+    || strtolower($this->router->fetch_class()) === 'malnourished_child'): ?>
     <link href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet">
     <?php endif; ?>
     <link href="<?= base_url('assets/css/style.css') ?>" rel="stylesheet">
@@ -85,7 +86,8 @@
                     <i class="bi bi-chevron-down sidebar-caret"></i>
                 </a>
                 <ul class="nav flex-column sidebar-submenu collapse <?= (isset($active_menu) && $active_menu === "health") ? 'show' : '' ?>" id="health">
-                    <li class="nav-item">
+                    
+                    <!-- <li class="nav-item">
                         <a class="nav-link" href="<?= base_url('health/household_report') ?>">
                             <i class="bi bi-house-heart-fill"></i> Household Report
                         </a>
@@ -94,11 +96,28 @@
                         <a class="nav-link" href="<?= base_url('health/data_survey_report') ?>">
                             <i class="bi bi-clipboard2-pulse"></i> Data Survey Tool
                         </a>
+                    </li> -->
+                    <!-- NUTRITION -->
+                    <li class="nav-item">
+                        <?php $nutrition_open = isset($active_submenu) && $active_submenu === 'nutrition'; ?>
+                        <a class="nav-link d-flex align-items-center justify-content-between"
+                           href="#" data-bs-toggle="collapse" data-bs-target="#nutrition" role="button"
+                           aria-expanded="<?= $nutrition_open ? 'true' : 'false' ?>" aria-controls="nutrition">
+                            <span><i class="bi bi-egg-fried"></i> Nutrition</span>
+                            <i class="bi bi-chevron-down sidebar-caret"></i>
+                        </a>
+                        <ul class="nav flex-column sidebar-submenu collapse <?= $nutrition_open ? 'show' : '' ?>" id="nutrition">
+                            <li class="nav-item">
+                                <a class="nav-link <?= (strtolower($this->router->fetch_class()) === 'malnourished_child') ? 'active' : '' ?>" href="<?= base_url('malnourished_child') ?>">
+                                    <i class="bi bi-person-exclamation"></i> Malnourished Child
+                                </a>
+                            </li>
+                        </ul>
                     </li>
                 </ul>
             </li>
             <!-- SOCIAL SERVICES REPORTS -->
-            <li class="nav-item">
+            <!-- <li class="nav-item">
                 <a class="nav-link disabled d-flex align-items-center justify-content-between"
                    href="#" role="button" aria-disabled="true" tabindex="-1">
                     <span><i class="bi bi-people-fill"></i> Social Services</span>
@@ -127,7 +146,7 @@
                    href="#" role="button" aria-disabled="true" tabindex="-1">
                     <span><i class="bi bi-houses-fill"></i> Barangay</span>
                 </a>
-            </li>
+            </li> -->
             <li class="nav-item mt-2">
                 <span class="sidebar-heading">System Configuration</span>
             </li>
