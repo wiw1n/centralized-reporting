@@ -227,6 +227,20 @@ class Resident_malnourished_model extends CI_Model
         if (!empty($scope['case_status']) && in_array($scope['case_status'], self::CASE_STATUS_OPTIONS, true)) {
             $db->where($this->table . '.case_status', $scope['case_status']);
         }
+
+        if (!empty($scope['date_from']) && self::is_date($scope['date_from'])) {
+            $db->where($this->table . '.date_measured >=', $scope['date_from']);
+        }
+        if (!empty($scope['date_to']) && self::is_date($scope['date_to'])) {
+            $db->where($this->table . '.date_measured <=', $scope['date_to']);
+        }
+    }
+
+    /** True only for a Y-m-d string that is a real calendar date. */
+    public static function is_date($value)
+    {
+        $d = DateTime::createFromFormat('Y-m-d', (string) $value);
+        return $d && $d->format('Y-m-d') === (string) $value;
     }
 
     /** Select list shared by the datatable and the export. */
@@ -241,6 +255,233 @@ class Resident_malnourished_model extends CI_Model
             (SELECT COUNT(*) FROM resident_malnourished_interventions rmi WHERE rmi.malnourished_id = resident_malnourished.id) AS intervention_count,
             (SELECT GROUP_CONCAT(CONCAT(DATE_FORMAT(rmi.intervention_date, '%Y-%m-%d'), ' - ', rmi.intervention_type) ORDER BY rmi.intervention_date SEPARATOR '; ')
                 FROM resident_malnourished_interventions rmi WHERE rmi.malnourished_id = resident_malnourished.id) AS interventions_given";
+    }
+
+    // ---------------------------------------------------------------------
+    // Dashboard aggregates.
+    //
+    // Every one of these runs through apply_list_query(), so the dashboard is
+    // held to exactly the same area scope and filters as the list and the
+    // export -- a figure on the dashboard always matches the rows behind it.
+    // ---------------------------------------------------------------------
+
+    /**
+     * SQL that is true for a severe acute malnutrition (SAM) case, matching
+     * recommended_interventions(): severe wasting, MUAC < 11.5 cm, or edema.
+     */
+    const SAM_SQL = "(resident_malnourished.nutritional_status_weight_height = 'Severely Wasted'
+        OR resident_malnourished.muac_cm < 11.5
+        OR resident_malnourished.has_edema = 1)";
+
+    /** SQL that is true for moderate acute malnutrition (MAM) -- wasting short of SAM. */
+    const MAM_SQL = "(NOT " . self::SAM_SQL . " AND (resident_malnourished.nutritional_status_weight_height = 'Wasted'
+        OR (resident_malnourished.muac_cm >= 11.5 AND resident_malnourished.muac_cm < 12.5)))";
+
+    /** Age bands in months, as [label, low, high] with high = null for open-ended. */
+    const AGE_BANDS = [
+        ['0-5 mos', 0, 5],
+        ['6-11 mos', 6, 11],
+        ['12-23 mos', 12, 23],
+        ['24-35 mos', 24, 35],
+        ['36-47 mos', 36, 47],
+        ['48-59 mos', 48, 59],
+        ['60+ mos', 60, null],
+    ];
+
+    /** Starts an aggregate query over the cases in scope. */
+    private function scoped($scope)
+    {
+        $this->apply_list_query($this->db, $scope);
+        return $this->db;
+    }
+
+    /**
+     * The headline counts: one row of totals for every case in scope.
+     *
+     * with_intervention / without_intervention split the cases by whether any
+     * intervention has been logged, so "no intervention yet" is actionable.
+     */
+    public function get_summary(array $scope)
+    {
+        $sam = self::SAM_SQL;
+        $mam = self::MAM_SQL;
+        $this->db->select("COUNT(*) AS total_cases,
+            SUM(resident_malnourished.case_status = 'Active') AS active_cases,
+            SUM(resident_malnourished.case_status = 'Recovered') AS recovered_cases,
+            SUM($sam) AS sam_cases,
+            SUM($mam) AS mam_cases,
+            SUM(resident_malnourished.has_edema = 1) AS edema_cases,
+            SUM(resident_malnourished.muac_cm IS NOT NULL AND resident_malnourished.muac_cm < 11.5) AS muac_red_cases,
+            SUM(resident_malnourished.nutritional_status_weight_age IN ('Severely Underweight','Underweight')) AS underweight_cases,
+            SUM(resident_malnourished.nutritional_status_height_age IN ('Severely Stunted','Stunted')) AS stunted_cases,
+            SUM(resident_malnourished.nutritional_status_weight_height IN ('Overweight','Obese')
+                OR resident_malnourished.nutritional_status_weight_age = 'Overweight') AS overnutrition_cases,
+            SUM(EXISTS (SELECT 1 FROM resident_malnourished_interventions rmi
+                WHERE rmi.malnourished_id = resident_malnourished.id)) AS with_intervention,
+            SUM(NOT EXISTS (SELECT 1 FROM resident_malnourished_interventions rmi
+                WHERE rmi.malnourished_id = resident_malnourished.id)) AS without_intervention,
+            SUM(resident_malnourished.case_status = 'Active' AND $sam AND NOT EXISTS (
+                SELECT 1 FROM resident_malnourished_interventions rmi
+                WHERE rmi.malnourished_id = resident_malnourished.id)) AS sam_untreated,
+            COUNT(DISTINCT residents.barangay_id) AS barangays_with_cases,
+            MAX(resident_malnourished.date_measured) AS last_measured", false);
+        $row = $this->scoped($scope)->get()->row();
+
+        // COUNT/SUM come back as strings, and SUM() is null when no rows match.
+        $out = [];
+        foreach ((array) $row as $key => $value) {
+            $out[$key] = $key === 'last_measured' ? $value : (int) $value;
+        }
+        return (object) $out;
+    }
+
+    /**
+     * Case counts for one column, in the order the option list gives, with the
+     * options that nobody matched included at zero so the chart keeps a stable
+     * set of bars whatever the filters are.
+     *
+     * @return array of {label, value}
+     */
+    public function count_by_option(array $scope, $column, array $options)
+    {
+        $this->db->select($this->table . '.' . $column . ' AS label, COUNT(*) AS value')
+            ->group_by($this->table . '.' . $column);
+
+        $counts = [];
+        foreach ($this->scoped($scope)->get()->result() as $row) {
+            $counts[(string) $row->label] = (int) $row->value;
+        }
+
+        $out = [];
+        foreach ($options as $option) {
+            $out[] = (object) ['label' => $option, 'value' => $counts[$option] ?? 0];
+        }
+        return $out;
+    }
+
+    /** Cases per barangay, biggest first. */
+    public function count_by_barangay(array $scope, $limit = 10)
+    {
+        $this->db->select('address_barangay.name AS label, COUNT(*) AS value')
+            ->group_by('address_barangay.id')
+            ->order_by('value', 'DESC')
+            ->order_by('address_barangay.name', 'ASC')
+            ->limit($limit);
+        return array_map(
+            fn ($r) => (object) ['label' => $r->label, 'value' => (int) $r->value],
+            $this->scoped($scope)->get()->result()
+        );
+    }
+
+    /** Cases per age band, every band present even at zero. */
+    public function count_by_age_band(array $scope)
+    {
+        $cases = [];
+        foreach (self::AGE_BANDS as $i => [$label, $low, $high]) {
+            $cases[] = $high === null
+                ? "WHEN resident_malnourished.age_in_months >= $low THEN $i"
+                : "WHEN resident_malnourished.age_in_months BETWEEN $low AND $high THEN $i";
+        }
+        $expr = 'CASE ' . implode(' ', $cases) . ' END';
+
+        $this->db->select("$expr AS band, COUNT(*) AS value", false)
+            ->where('resident_malnourished.age_in_months IS NOT NULL', null, false)
+            ->group_by($expr, false);
+        $counts = [];
+        foreach ($this->scoped($scope)->get()->result() as $row) {
+            if ($row->band !== null) {
+                $counts[(int) $row->band] = (int) $row->value;
+            }
+        }
+
+        $out = [];
+        foreach (self::AGE_BANDS as $i => [$label]) {
+            $out[] = (object) ['label' => $label, 'value' => $counts[$i] ?? 0];
+        }
+        return $out;
+    }
+
+    /**
+     * Cases measured per month for the last $months months, counted by
+     * date_measured. Months with no case are filled in at zero so the line
+     * has no gaps.
+     *
+     * @return array of {label, month, value}
+     */
+    public function count_by_month(array $scope, $months = 12)
+    {
+        $months = max(1, min(60, (int) $months));
+        $start = (new DateTime('first day of this month'))->modify('-' . ($months - 1) . ' months');
+
+        $this->db->select("DATE_FORMAT(resident_malnourished.date_measured, '%Y-%m') AS month, COUNT(*) AS value", false)
+            ->where('resident_malnourished.date_measured >=', $start->format('Y-m-d'))
+            ->group_by('month')
+            ->order_by('month', 'ASC');
+        $counts = [];
+        foreach ($this->scoped($scope)->get()->result() as $row) {
+            $counts[$row->month] = (int) $row->value;
+        }
+
+        $out = [];
+        $cursor = clone $start;
+        for ($i = 0; $i < $months; $i++) {
+            $key = $cursor->format('Y-m');
+            $out[] = (object) [
+                'month' => $key,
+                'label' => $cursor->format('M Y'),
+                'value' => $counts[$key] ?? 0,
+            ];
+            $cursor->modify('+1 month');
+        }
+        return $out;
+    }
+
+    /**
+     * How many of the cases in scope have received each intervention type.
+     * Counted per case, not per record, so a child re-weighed four times
+     * counts once for "Growth Monitoring".
+     */
+    public function count_interventions_by_type(array $scope, $limit = 12)
+    {
+        $this->db->select('rmi.intervention_type AS label, COUNT(DISTINCT rmi.malnourished_id) AS value')
+            ->join('resident_malnourished_interventions rmi', 'rmi.malnourished_id = resident_malnourished.id')
+            ->group_by('rmi.intervention_type')
+            ->order_by('value', 'DESC')
+            ->order_by('rmi.intervention_type', 'ASC')
+            ->limit($limit);
+        return array_map(
+            fn ($r) => (object) ['label' => $r->label, 'value' => (int) $r->value],
+            $this->scoped($scope)->get()->result()
+        );
+    }
+
+    /**
+     * The cases that need attention first: active cases ordered by severity
+     * (SAM before MAM before the rest) and then by how long they have gone
+     * without an intervention.
+     */
+    public function get_priority_cases(array $scope, $limit = 10)
+    {
+        $sam = self::SAM_SQL;
+        $mam = self::MAM_SQL;
+        $this->db->select("resident_malnourished.id, resident_malnourished.date_measured,
+                resident_malnourished.age_in_months, resident_malnourished.muac_cm, resident_malnourished.has_edema,
+                resident_malnourished.nutritional_status_weight_age, resident_malnourished.nutritional_status_height_age,
+                resident_malnourished.nutritional_status_weight_height, resident_malnourished.case_status,
+                residents.resident_no, residents.sex,
+                CONCAT(residents.last_name, ', ', residents.first_name) AS full_name,
+                address_barangay.name AS barangay_name,
+                CASE WHEN $sam THEN 'SAM' WHEN $mam THEN 'MAM' ELSE '' END AS acute_class,
+                (SELECT COUNT(*) FROM resident_malnourished_interventions rmi
+                    WHERE rmi.malnourished_id = resident_malnourished.id) AS intervention_count,
+                (SELECT MAX(rmi.intervention_date) FROM resident_malnourished_interventions rmi
+                    WHERE rmi.malnourished_id = resident_malnourished.id) AS last_intervention_date", false)
+            ->where('resident_malnourished.case_status', 'Active')
+            ->order_by("CASE WHEN $sam THEN 0 WHEN $mam THEN 1 ELSE 2 END", 'ASC', false)
+            ->order_by('intervention_count', 'ASC')
+            ->order_by('resident_malnourished.date_measured', 'ASC')
+            ->limit($limit);
+        return $this->scoped($scope)->get()->result();
     }
 
     /** Every case in scope, for the XLSX export. */

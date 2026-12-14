@@ -75,6 +75,121 @@ class Malnourished_child extends MY_Controller
         $this->load->view('templates/footer');
     }
 
+    /**
+     * Health > Nutrition > Malnourished Child dashboard.
+     *
+     * The headline figures and the watchlist are rendered server-side, so they
+     * are readable before any script runs; the charts draw from the same payload
+     * handed to the page inline (no empty flash on load) and redraw from
+     * dashboard_data() whenever a filter changes.
+     */
+    public function dashboard()
+    {
+        $this->data['page_title'] = 'Malnourished Children Dashboard';
+        $this->data['regions'] = [];
+        $this->data['barangays'] = [];
+        $this->data['locked_barangay'] = null;
+
+        if ($this->restricted_barangay_id !== null) {
+            $this->data['locked_barangay'] = $this->restricted_barangay_id
+                ? $this->barangay_model->get_by_id($this->restricted_barangay_id)
+                : null;
+        } elseif ($this->restricted_municipality_id !== null) {
+            $this->data['barangays'] = $this->barangay_model->get_by_municipality($this->restricted_municipality_id);
+        } else {
+            $this->data['regions'] = $this->region_model->get_all();
+        }
+
+        $this->data['dashboard'] = $this->dashboard_payload($this->list_scope());
+        $this->data['load_charts'] = true;
+
+        $this->load->view('templates/header', $this->data);
+        $this->load->view('malnourished_child/dashboard', $this->data);
+        $this->load->view('templates/footer');
+    }
+
+    /** The dashboard's figures as JSON, for re-rendering after a filter change. */
+    public function dashboard_data()
+    {
+        $this->output
+            ->set_content_type('application/json')
+            ->set_output(json_encode($this->dashboard_payload($this->list_scope())));
+    }
+
+    /**
+     * Every figure the dashboard draws, for one slice of the data.
+     *
+     * Shaped so a chart is always handed {labels, values} it can draw directly;
+     * the view and the JS share this one structure.
+     */
+    private function dashboard_payload(array $scope)
+    {
+        $model = $this->resident_malnourished_model;
+        $trend_months = (int) ($this->input->get('months') ?: 12);
+
+        $series = fn ($rows) => [
+            'labels' => array_map(fn ($r) => $r->label, $rows),
+            'values' => array_map(fn ($r) => (int) $r->value, $rows),
+        ];
+
+        $summary = $model->get_summary($scope);
+        $priority = $model->get_priority_cases($scope, 10);
+
+        return [
+            'summary' => $summary,
+            'coverage_percent' => $summary->total_cases
+                ? round($summary->with_intervention / $summary->total_cases * 100)
+                : 0,
+            'weight_age' => $series($model->count_by_option($scope, 'nutritional_status_weight_age', Resident_malnourished_model::WEIGHT_AGE_OPTIONS)),
+            'height_age' => $series($model->count_by_option($scope, 'nutritional_status_height_age', Resident_malnourished_model::HEIGHT_AGE_OPTIONS)),
+            'weight_height' => $series($model->count_by_option($scope, 'nutritional_status_weight_height', Resident_malnourished_model::WEIGHT_HEIGHT_OPTIONS)),
+            'case_status' => $series($model->count_by_option($scope, 'case_status', Resident_malnourished_model::CASE_STATUS_OPTIONS)),
+            'age_bands' => $series($model->count_by_age_band($scope)),
+            'barangays' => $series($model->count_by_barangay($scope, 10)),
+            'interventions' => $series($model->count_interventions_by_type($scope, 10)),
+            'trend' => $series($model->count_by_month($scope, $trend_months)),
+            'trend_months' => $trend_months,
+            'priority' => array_map(function ($row) {
+                return [
+                    'id' => (int) $row->id,
+                    'url' => base_url('malnourished_child/interventions/' . $row->id),
+                    'resident_no' => $row->resident_no,
+                    'full_name' => $row->full_name,
+                    'barangay_name' => $row->barangay_name,
+                    'sex' => $row->sex,
+                    'age_in_months' => $row->age_in_months !== null ? (int) $row->age_in_months : null,
+                    'acute_class' => $row->acute_class,
+                    'date_measured' => $row->date_measured,
+                    'days_since_measured' => $row->date_measured
+                        ? (int) (new DateTime($row->date_measured))->diff(new DateTime('today'))->format('%r%a')
+                        : null,
+                    'intervention_count' => (int) $row->intervention_count,
+                    'last_intervention_date' => $row->last_intervention_date,
+                    'findings' => $this->findings_list($row),
+                ];
+            }, $priority),
+        ];
+    }
+
+    /** The short "why this child is on the list" labels, e.g. ['Severely Wasted', 'MUAC 10.8 cm', 'Edema']. */
+    private function findings_list($row)
+    {
+        $out = [];
+        foreach (['nutritional_status_weight_age', 'nutritional_status_height_age', 'nutritional_status_weight_height'] as $column) {
+            $value = $row->{$column} ?? null;
+            if ($value && !in_array($value, Resident_household_model::NORMAL_NUTRITIONAL_STATUSES, true)) {
+                $out[] = $value;
+            }
+        }
+        if (($row->muac_cm ?? null) !== null && (float) $row->muac_cm < 12.5) {
+            $out[] = 'MUAC ' . rtrim(rtrim((string) $row->muac_cm, '0'), '.') . ' cm';
+        }
+        if (!empty($row->has_edema)) {
+            $out[] = 'Edema';
+        }
+        return $out;
+    }
+
     public function datatable()
     {
         $scope = $this->list_scope();
@@ -312,6 +427,8 @@ class Malnourished_child extends MY_Controller
             'municipality_id' => $this->input->get('municipality_id'),
             'barangay_id' => $this->input->get('barangay_id'),
             'case_status' => $this->input->get('case_status'),
+            'date_from' => $this->input->get('date_from'),
+            'date_to' => $this->input->get('date_to'),
         ];
     }
 

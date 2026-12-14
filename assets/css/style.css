@@ -435,3 +435,313 @@ body {
         padding: 1.25rem;
     }
 }
+
+/* ---------- Health dashboards ----------
+   Shared by every Health > ... dashboard page (the first is Nutrition >
+   Malnourished Child). The data-viz tokens below are the only place chart
+   colours are defined -- assets/js/health-dashboard.js reads them from here,
+   so the palette is changed in one file.
+
+   The severity scale is diverging: under-nutrition and over-nutrition are the
+   two arms, "Normal" is the neutral grey midpoint. Both arms were validated for
+   colour-vision separation; the two lightest steps sit under 3:1 against the
+   white card, so every chart that uses them ships value labels and a table
+   view (the relief rule). */
+:root {
+    --viz-surface: #ffffff;
+    --viz-grid: #e7e7e7;
+    --viz-axis: #c2c2c2;
+    --viz-ink: #191919;
+    --viz-ink-muted: #666666;
+
+    --viz-series-1: #257de0;
+
+    --viz-sev-severe-under: #b3282a;
+    --viz-sev-under: #ea8182;
+    --viz-sev-normal: #6b7280;
+    --viz-sev-over: #84b9f3;
+    --viz-sev-obese: #1b64be;
+
+    --viz-status-good: #0aac23;
+    --viz-status-warning: #fbb315;
+    --viz-status-critical: #dc3c3d;
+    --viz-status-neutral: #6b7280;
+    --viz-status-dark: #383838;
+}
+
+.dash-filters {
+    position: sticky;
+    top: 64px;
+    z-index: 5;
+    background-color: var(--page-bg);
+    padding: 0.75rem 0;
+    margin-bottom: 0.25rem;
+}
+
+.dash-filters .form-select,
+.dash-filters .form-control {
+    border-radius: var(--radius-md);
+}
+
+/* Hold the previous render at reduced opacity while refetching -- no skeleton
+   flash, no layout jump. */
+.dash-grid {
+    transition: opacity 0.15s ease-in-out;
+}
+
+.dash-grid.is-loading {
+    opacity: 0.45;
+    pointer-events: none;
+}
+
+.stat-tile {
+    background-color: var(--surface);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-soft);
+    padding: 1rem 1.1rem;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    text-decoration: none;
+    color: inherit;
+}
+
+a.stat-tile:hover {
+    border-color: var(--brand);
+    box-shadow: var(--shadow-pop);
+    color: inherit;
+}
+
+.stat-tile__label {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-weight: 500;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.35rem;
+    /* Exactly two lines' worth, so a tile whose label wraps keeps its value on
+       the same baseline as the tiles beside it. */
+    line-height: 1.25;
+    min-height: 2.5em;
+}
+
+.stat-tile__label i {
+    line-height: 1.25;
+}
+
+.stat-hero .stat-tile__label {
+    min-height: 0;
+}
+
+/* Meter: the fill is the accent, the track a lighter step of the same ramp, so
+   the state reads across the whole bar. */
+.meter {
+    height: 8px;
+    border-radius: 999px;
+    background-color: #cce3fd;
+    overflow: hidden;
+}
+
+.meter__fill {
+    height: 100%;
+    border-radius: 999px;
+    background-color: var(--viz-series-1);
+    transition: width 0.2s ease-in-out;
+}
+
+.stat-tile__value {
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--viz-ink);
+}
+
+.stat-tile__hint {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    margin-top: auto;
+}
+
+/* The tone bar is a cue, never the only one: the label always names the tile. */
+.stat-tile--critical .stat-tile__label i { color: var(--viz-status-critical); }
+.stat-tile--warning .stat-tile__label i { color: #b07000; }
+.stat-tile--good .stat-tile__label i { color: #006c10; }
+.stat-tile--neutral .stat-tile__label i { color: var(--text-muted); }
+.stat-tile--brand .stat-tile__label i { color: var(--brand); }
+
+/* Hero figure: exactly one per dashboard. */
+.stat-hero {
+    background: linear-gradient(135deg, var(--brand), #7c3aed);
+    border: none;
+    color: #fff;
+}
+
+.stat-hero .stat-tile__label,
+.stat-hero .stat-tile__hint {
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.stat-hero .stat-tile__label i { color: #fff; }
+
+.stat-hero .stat-tile__value {
+    color: #fff;
+    font-size: 3rem;
+}
+
+.chart-card {
+    background-color: var(--surface);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-soft);
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.chart-card__head {
+    padding: 0.9rem 1.1rem 0.4rem;
+}
+
+.chart-card__title {
+    font-size: 0.95rem;
+    font-weight: 600;
+    margin: 0;
+    color: var(--viz-ink);
+}
+
+.chart-card__subtitle {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    margin: 0.15rem 0 0;
+}
+
+.chart-card__body {
+    padding: 0.25rem 1.1rem 1rem;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.chart-card__caveat {
+    padding: 0 1.1rem 0.9rem;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+.chart-card__toggle {
+    font-size: 0.75rem;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+}
+
+/* The table twin of each chart -- every value is readable without colour. */
+.chart-table {
+    font-size: 0.82rem;
+    margin: 0;
+}
+
+.chart-table td,
+.chart-table th {
+    padding: 0.3rem 0.5rem;
+}
+
+.chart-table td:last-child,
+.chart-table th:last-child {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.chart-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    height: 100%;
+    min-height: 140px;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    text-align: center;
+}
+
+.chart-empty i {
+    font-size: 1.5rem;
+    opacity: 0.5;
+}
+
+/* ---------- Tall segmented bar (one whole split into parts) ---------- */
+.seg-bar {
+    display: flex;
+    gap: 2px;              /* the 2px surface gap doing the separating */
+    height: 28px;
+    margin-bottom: 0.75rem;
+}
+
+.seg-bar__part {
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    padding: 0 0.4rem;
+    color: #fff;
+    font-size: 0.75rem;
+    font-weight: 600;
+    min-width: 4px;
+    white-space: nowrap;
+}
+
+.seg-bar__part--on-light {
+    color: #0b0b0b;
+}
+
+.seg-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    font-size: 0.8rem;
+}
+
+.seg-legend__item {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--viz-ink);
+}
+
+.seg-legend__swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    flex: 0 0 auto;
+}
+
+.seg-legend__count {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Priority / watchlist table ---------- */
+.watchlist-table {
+    font-size: 0.85rem;
+}
+
+.watchlist-table .finding-chip {
+    display: inline-block;
+    font-size: 0.7rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-soft);
+    background-color: #f8f9fc;
+    color: #374151;
+    margin: 0.05rem 0.1rem 0.05rem 0;
+    white-space: nowrap;
+}
+
+@media print {
+    .dash-filters,
+    .chart-card__toggle,
+    .app-sidebar {
+        display: none !important;
+    }
+}

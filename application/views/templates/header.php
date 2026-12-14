@@ -107,8 +107,17 @@
                             <i class="bi bi-chevron-down sidebar-caret"></i>
                         </a>
                         <ul class="nav flex-column sidebar-submenu collapse <?= $nutrition_open ? 'show' : '' ?>" id="nutrition">
+                            <?php
+                                $mc_active = strtolower($this->router->fetch_class()) === 'malnourished_child';
+                                $mc_on_dashboard = $mc_active && strtolower($this->router->fetch_method()) === 'dashboard';
+                            ?>
                             <li class="nav-item">
-                                <a class="nav-link <?= (strtolower($this->router->fetch_class()) === 'malnourished_child') ? 'active' : '' ?>" href="<?= base_url('malnourished_child') ?>">
+                                <a class="nav-link <?= $mc_on_dashboard ? 'active' : '' ?>" href="<?= base_url('malnourished_child/dashboard') ?>">
+                                    <i class="bi bi-speedometer2"></i> Malnourished Child Dashboard
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a class="nav-link <?= ($mc_active && !$mc_on_dashboard) ? 'active' : '' ?>" href="<?= base_url('malnourished_child') ?>">
                                     <i class="bi bi-person-exclamation"></i> Malnourished Child
                                 </a>
                             </li>

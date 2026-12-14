@@ -45,6 +45,13 @@
     || strtolower($this->router->fetch_class()) === 'malnourished_child'): ?>
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <?php endif; ?>
+<?php /* Charting, for pages that set $load_charts (the Health dashboards).
+         Chart.js first, then the shared helpers that register its plugins, then
+         the controller script below, which does the drawing. */ ?>
+<?php if (!empty($load_charts)): ?>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script src="<?= base_url('assets/js/health-dashboard.js') ?>"></script>
+<?php endif; ?>
 <?php
 $controller_js = strtolower($this->router->fetch_class()) . '.js';
 if (is_file(FCPATH . 'assets/js/' . $controller_js)):
